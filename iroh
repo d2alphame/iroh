@@ -1,180 +1,42 @@
-#! /usr/bin/perl
+#! /usr/bin/env perl
 
-# Written by Deji Adegbite
-# This is a very simple script written to experiment with daemons in Perl. The
-# only thing this script does is to execute a script/file in a target folder 
-use v5.26;
-use IO::Socket;
+use v5.34;
+use strict;
+use warnings;
+
 use Getopt::Long;
-use POSIX;
 
-# Error codes:
-my $ERR_UNRECOGNIZED_COMMAND = 1;
-my $ERR_UNRECOGNIZED_OPTION = 2;
-my $ERR_INVALID_OPTION_VALUE = 3;
-my $ERR_ALREADY_RUNNING = 4;
+my $terminate = 0;
+my $reload    = 0;
+my $stop      = 0;
+my $defconf   = "/etc/iroh/iroh.conf";    # Path to the default configuration file
+my $defscript = "";     # The default script to run when changes are detected in watched folders 
+# my $running   = 0;
 
-# Define some defaults.
-my $iroh_path = '/var/run/iroh/';               # This is the folder where the socket and pid files live
-my $config_file = '/etc/iroh/config';           # Name and location of the file to use for configuration
-my $log_path = '/var/log/iroh/';                # The folder where logs should be kept
-my $target_folder = $ENV{'HOME'};               # The folder to search for file to execute
-my $file = 'iroh';                              # The name of the file or script to execute
+# Set the signals
+$SIG{TERM} = sub { $terminate = 1 };
+$SIG{INT}  = sub { $terminate = 1 };
+$SIG{USR1} = sub { $reload = 1 };
+$SIG{HUP}  = 'IGNORE';
 
-# List of valid commands for iroh. When there's a new command, write a
-# subroutine to handle it and add it to this hash
-my %valid_commands = (
-    start => {
-        description => 'Starts the iroh daemon',
-        action => \&start
-    },
-
-    stop => {
-        description => 'Stops the iroh daemon',
-        action => \&stop
-    },
-
-    restart => {
-        description => 'Restarts the iroh daemon',
-        action => \&restart
-    },
-
-    commands => {
-        description => 'Shows a list of iroh commands',
-        action => \&commands
-    }
-
+GetOptions(
+    'stop'      => \$stop,
+    'reload'    => \$reload,
+    'config|s'  => \$config
 );
 
-# Handle the special cases for getting help
-if(scalar @ARGV == 0) { showhelp() }            # Invoking iroh without any subcommands should show help
+# Check if /tmp/iroh exists, and inside it, check if iroh.pid exists. If it does, then it means an instance of iroh is
+# already running.
+if(-e "/tmp/iroh/iroh.pid") {
+    say "The pid file exists" ;
+}
+else {
+    say "The pid file does not exist";
+}
 
-# Invoking iroh with 'help' as the subcommand or any of the following options
-# should show the help system
-my $subcommand = shift @ARGV;
-if(
-    $subcommand eq 'help'       ||
-    $subcommand eq '-h'         ||
-    $subcommand eq '--h'        ||
-    $subcommand eq '-help'      ||
-    $subcommand eq '--help'     ||
-    $subcommand eq '?'          ||
-    $subcommand eq '-?'         ||
-    $subcommand eq '--?'
-)
 {
-    # Show the help messages and exit
-    showhelp();
-    exit 0
-}
-
-# For unrecognized commands, show the error message and exit
-unless($valid_commands{$subcommand}) { 
-    say "The command `$subcommand' is not recognized by iroh.";
-    say "To see the list of available commands:";
-    say "    iroh commands"; 
-
-    exit $ERR_UNRECOGNIZED_COMMAND
-}
-
-$valid_commands{$subcommand}{'action'} -> ();                             # Execute the subcommand
-
-
-sub start {
-
-    subhelp('start');
-
-    # Here we check if an instance of the daemon already exists by checcking for the socket file
-    # If the socket file exists, then an instance of iroh is already running
-    if(-S $iroh_path . "iroh.sock") {
-        say "An instance of iroh is already running";
-        exit $ERR_ALREADY_RUNNING;
-    }
-    
-    # Get here if Iroh is not already running
-
-    # Create/start the daemon
-    my $pid = fork;
-    if($pid) { say $pid; exit }
-    die "Couldn't fork: $!" unless defined($pid); 
-    POSIX::setsid()
-        or die "Can't start a new session: $!";
-    
-    # Don't forget to open the standard file handles to /dev/null
-    for my $handle (*STDIN, *STDOUT, *STDERR) {
-        open($handle, "+<", "/dev/null") || die "can't reopen $handle to /dev/null: $!"
-    }
-    
-    # Ignore these signals
-    $SIG{TERM} = $SIG{HUP} = 'IGNORE';
-    open (my $logfile, '>', 'iroh.log');
-    while(1) {
-        say $logfile "Hello, I'm the dragon of the West";
-        sleep(30) ;
-    }
-
-    # First thing is to create the socket file
-    # my $socket = IO::Socket::UNIX->new();
-
-}
-
-
-sub stop {
-    # Come here to stop the daemon
-    subhelp('stop');
-}
-
-
-sub restart {
-    # Come here to restart the daemon
-    subhelp('restart');
-}
-
-
-sub showhelp {
-print << 'EOF'
-To show the list of commands
-    iroh commands
-`iroh <COMMAND> help' to get help for an iroh command. For
-example to get help on the `start' command: 
-    iroh start help 
-See the iroh manual (`man iroh') for more details.
-EOF
-}
-
-
-sub commands {
-    
-    say 'help: To get help about iroh';             # First show the command to get help, then...
-
-    # ...list all the other commands from the valid_commands hash in alphabetical order
-    my @cmds = sort (keys %valid_commands);
-    for(@cmds) {
-        say "$_: " . $valid_commands{$_}{'description'}
-    }
-}
-
-
-# Sub command actions call this first to provide help to the users
-sub subhelp {
-    my $subcmd = shift;
-    
-    my $subsubcommand = shift @ARGV;
-    if(     $subsubcommand eq 'help'    ||
-            $subsubcommand eq '-help'   ||
-            $subsubcommand eq '--help'  ||
-            $subsubcommand eq '-h'      ||
-            $subsubcommand eq '--h'     ||
-            $subsubcommand eq '?'       ||
-            $subsubcommand eq '-?'      ||
-            $subsubcommand eq '--?'     )
-    {
-        say "$subcmd: " . $valid_commands{$subcmd}{'description'};
-        exit 0;
-    }
-    else {
-        # Put back whatever it was we removed from @ARGV
-        unshift @ARGV, $subsubcommand;
-        return
-    }
+    last if $terminate;
+    say "Hello, I'm the dragon of the West";
+    sleep 5;
+    redo
 }
