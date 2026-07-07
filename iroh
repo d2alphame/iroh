@@ -9,8 +9,14 @@ use Getopt::Long;
 my $terminate = 0;
 my $reload    = 0;
 my $stop      = 0;
-my $defconf   = "/etc/iroh/iroh.conf";    # Path to the default configuration file
-my $defscript = "";     # The default script to run when changes are detected in watched folders 
+my $config    = "";
+my $defconfig = "/etc/iroh/iroh.conf";    # Path to the default configuration file
+my $defscript = "";                       # The default script to run when changes are detected in watched folders
+my $pidfile   = "/tmp/iroh/iroh.pid";     # Full path to the iroh pid file
+
+# The content of this file is the  path to the configuration file to reload
+my $path_to_reload = "/tmp/iroh/config_path";
+
 # my $running   = 0;
 
 # Set the signals
@@ -27,13 +33,26 @@ GetOptions(
 
 # Check if /tmp/iroh exists, and inside it, check if iroh.pid exists. If it does, then it means an instance of iroh is
 # already running.
-if(-e "/tmp/iroh/iroh.pid") {
-    say "The pid file exists" ;
+if(-e $pidfile) {
+    open my $fh, "<", $pidfile or die "Could not open iroh pid file $pidfile: $!\n";
+    my $pid = <$fh>;
+    chomp $pid;
+    if($reload) {
+        if($config) {
+            open my $c, ">", $path_to_reload or die "Could not open file with path to reload $path_to_reload: $!\n";
+            print $c $config;
+        }
+        # Send the USR1 signal to the running instance of iroh. This signal tells iroh to reload its configuration
+        # file.
+        kill 'USR1', $pid;
+    }
 }
 else {
     say "The pid file does not exist";
 }
 
+
+# Main loop
 {
     last if $terminate;
     say "Hello, I'm the dragon of the West";
