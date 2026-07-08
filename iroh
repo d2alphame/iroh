@@ -12,17 +12,16 @@ my $stop      = 0;
 my $config    = "";
 my $defconfig = "/etc/iroh/iroh.conf";    # Path to the default configuration file
 my $defscript = "";                       # The default script to run when changes are detected in watched folders
-my $pidfile   = "/tmp/iroh/iroh.pid";     # Full path to the iroh pid file
+my $tmpiroh   = "/tmp/iroh";              # Path to iroh's temporary folder
+my $pidfile   = "$tmpiroh/iroh.pid";      # Full path to the iroh pid file
 
 # The content of this file is the  path to the configuration file to reload
-my $path_to_reload = "/tmp/iroh/config_path";
+my $path_to_reload = "$tmpiroh/config_path";
 
-# my $running   = 0;
-
-# Set the signals
+# Setup the signals
 $SIG{TERM} = sub { $terminate = 1 };
 $SIG{INT}  = sub { $terminate = 1 };
-$SIG{USR1} = sub { $reload = 1 };
+$SIG{USR1} = sub { $reload    = 1 };
 $SIG{HUP}  = 'IGNORE';
 
 GetOptions(
@@ -35,6 +34,7 @@ GetOptions(
 # already running.
 if(-e $pidfile) {
     open my $fh, "<", $pidfile or die "Could not open iroh pid file $pidfile: $!\n";
+    say "There's already a running instance of iroh.";
     my $pid = <$fh>;
     chomp $pid;
     if($reload) {
@@ -44,13 +44,37 @@ if(-e $pidfile) {
         }
         # Send the USR1 signal to the running instance of iroh. This signal tells iroh to reload its configuration
         # file.
-        kill 'USR1', $pid;
+        say "Sending reload signal to running instance of iroh with pid $pid.";
+        if(kill 'USR1', $pid) {
+            say "Successfully sent reload signal to running instance of iroh with pid $pid.";
+            exit 0;
+        }
+        else {
+            say "Could not send reload signal to instance of iroh with pid $pid.";
+            exit 1;
+        }
+    }
+    if($stop) {
+        say "Sending the terminate signal to running intance of iroh with pid $pid for graceful shutdown.";
+        if(kill 'TERM', $pid) {
+            say "Terminate signal successfully sent to running instance of iroh with pid $pid.";
+            exit 0;
+        }
+        else {
+            say "Could not send terminate signal to instance of iroh with pid $pid.";
+        }
     }
 }
-else {
-    say "The pid file does not exist";
-}
 
+# Create the iroh temporary folder if it doesn't exist
+mkdir $tmpiroh, 0700;
+open my $p, ">", $pidfile or die "Could not open pid file $pidfile: $!\n";  # Open the pid file
+chmod $p, 0700;
+
+print $p $$;    # Print the process id to the pid file
+$p->flush;      # Write the pid out to the pid file immediately
+say $$;
+say "Started the iroh daemon with pid $$";
 
 # Main loop
 {
@@ -59,3 +83,12 @@ else {
     sleep 5;
     redo
 }
+
+say "Graceful shutdown. Stopping the iroh daemon: pid $$";
+
+# Clean exit
+unlink $pidfile;
+rmdir $tmpiroh;
+
+say "Successfully stopped the iroh daemon";
+exit 0;
